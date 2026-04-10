@@ -12,7 +12,7 @@ export default function Login({ onLogin }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    
+
     if (!username || !password) {
       setError('Por favor, preencha todos os campos.');
       return;
@@ -21,7 +21,7 @@ export default function Login({ onLogin }) {
     setLoading(true);
 
     try {
-      const response = await fetch('https://orion-r.constel.cloud/api/auth/login', {
+      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -40,9 +40,9 @@ export default function Login({ onLogin }) {
       } catch (err) {
         // Fallback for demonstration if API isn't returning JSON
         if (response.ok) {
-           data = { token: 'mocked-jwt-token', user: { username, admin: isAdmin } };
+          data = { token: 'mocked-jwt-token', user: { username, admin: isAdmin } };
         } else {
-           throw new Error('Falha ao conectar ou resposta inválida.');
+          throw new Error('Falha ao conectar ou resposta inválida.');
         }
       }
 
@@ -67,7 +67,7 @@ export default function Login({ onLogin }) {
   return (
     <div className="login-container">
       <div className="login-bg-glow"></div>
-      
+
       <div className="login-card glass animate-fade-in">
         <div className="login-header">
           <div className="icon-container">
@@ -79,7 +79,7 @@ export default function Login({ onLogin }) {
 
         <form onSubmit={handleSubmit} className="form-group">
           {error && <div className="error-message animate-fade-in">{error}</div>}
-          
+
           <div className="input-group">
             <User size={20} className="input-icon" />
             <input
@@ -105,8 +105,8 @@ export default function Login({ onLogin }) {
           </div>
 
           <label className="checkbox-container">
-            <input 
-              type="checkbox" 
+            <input
+              type="checkbox"
               checked={isAdmin}
               onChange={(e) => setIsAdmin(e.target.checked)}
               disabled={loading}

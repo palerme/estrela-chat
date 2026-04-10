@@ -1,23 +1,113 @@
 import { useState, useRef, useEffect } from 'react';
-import { Star, Send, User, Bot, LogOut, AlertTriangle } from 'lucide-react';
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { Star, Send, User, LogOut, AlertTriangle, Mic, MicOff, Trash2 } from 'lucide-react';
+import MessageRenderer from './MessageRenderer';
 import './Chat.css';
 
+const API_URL = import.meta.env.VITE_CHAT_API_URL;
+
 export default function Chat({ onLogout, token, userData }) {
-  const [messages, setMessages] = useState([
-    {
-      id: 1,
-      role: 'bot',
-      content: 'Olá! Eu sou a Estrela com IA ativada ⭐ Como posso ajudar a analisar os dados das suas empresas liberadas hoje?'
+  const [selectedEmpresaId, setSelectedEmpresaId] = useState(userData?.empresas?.[0]?.id || '');
+
+  const [messages, setMessages] = useState(() => {
+    const saved = localStorage.getItem('estrela_chat_history');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {}
     }
-  ]);
+    return [
+      {
+        id: 1,
+        role: 'bot',
+        content:
+          'Olá! Eu sou a Estrela ⭐ Como posso ajudar a analisar os dados das suas empresas liberadas hoje?',
+      },
+    ];
+  });
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const messagesEndRef = useRef(null);
+  const recognitionRef = useRef(null);
 
-  // Guardando a sessão de chat do Gemini
-  const chatSessionRef = useRef(null);
-  const [geminiConfigured, setGeminiConfigured] = useState(!!import.meta.env.VITE_GEMINI_API_KEY);
+  const QUICK_ACTIONS = [
+    "Qual o faturamento de hoje?",
+    "Qual o produto mais vendido neste mês?",
+    "Quantos itens temos cadastrados?"
+  ];
+
+  const backendConfigured = !!API_URL;
+
+  useEffect(() => {
+    localStorage.setItem('estrela_chat_history', JSON.stringify(messages));
+  }, [messages]);
+
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.lang = 'pt-BR';
+
+      recognition.onresult = (event) => {
+        console.log('Result callback trigged: ', event.results);
+        let finalTranscript = '';
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            finalTranscript += event.results[i][0].transcript;
+          }
+        }
+        if (finalTranscript) {
+          setInput((prev) => (prev + ' ' + finalTranscript).trim());
+        }
+      };
+
+      recognition.onspeechend = () => {
+        console.log('Fala concluída. Parando o listener...');
+        recognition.stop();
+      };
+
+      recognition.onerror = (event) => {
+        console.error('Erro de reconhecimento de voz:', event.error);
+        if (event.error === 'not-allowed') {
+          alert('Permissão do microfone negada. Verifique as configurações do navegador.');
+        }
+        setIsListening(false);
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+    }
+  }, []);
+
+  const toggleMic = () => {
+    if (isListening) {
+      recognitionRef.current?.stop();
+    } else {
+      if (!recognitionRef.current) {
+        alert("Seu navegador não suporta reconhecimento de voz.");
+        return;
+      }
+      recognitionRef.current.start();
+      setIsListening(true);
+    }
+  };
+
+  const clearHistory = () => {
+    if (window.confirm('Deseja limpar todo o histórico da conversa?')) {
+      setMessages([
+        {
+          id: 1,
+          role: 'bot',
+          content: 'Olá! Eu sou a Estrela ⭐ Como posso ajudar a analisar os dados das suas empresas liberadas hoje?',
+        },
+      ]);
+    }
+  };
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -27,173 +117,79 @@ export default function Chat({ onLogout, token, userData }) {
     scrollToBottom();
   }, [messages, isTyping]);
 
-  useEffect(() => {
-    if (!import.meta.env.VITE_GEMINI_API_KEY) {
-      setGeminiConfigured(false);
-      return;
-    }
+  const handleSend = async (e, forceMsg = null) => {
+    if (e) e.preventDefault();
 
-    const initGemini = async () => {
-      try {
-        const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+    const userMsg = forceMsg || input.trim();
+    if (!userMsg || isTyping) return;
 
-        // Contexto de permissões injetado
-        const allowedCompanies = userData?.empresas?.map(emp => `- ${emp.nome} (ID: ${emp.id})`).join("\n") || "Nenhuma";
-        const systemInstruction = `Você é a Estrela, a assistente IA oficial do sistema Orion.
-O nome do usuário logado é ${userData?.nome || 'Usuário'}.
-O usuário logado tem permissões EXCLUSIVAMENTE para acessar dados as seguintes empresas:
-${allowedCompanies}
-
-REGRA DE SEGURANÇA MÁXIMA:
-Se o usuário perguntar sobre o faturamento de qualquer empresa que não esteja na lista acima, você deve responder rigidamente negando o acesso por falta de permissão e sem expor outros dados.
-Se ele perguntar sobre o faturamento ou vendas de uma das empresas autorizadas, use a ferramenta 'consultar_faturamento' passando o ID correto da empresa e relate de forma polida e gerencial os dados que você receber da ferramenta.
-Lembre-se também que você responde em Pt-Br, de maneira educada e sempre que possível usando emojis amigáveis no início ou fim.`;
-
-        const faturamentoTool = {
-          functionDeclarations: [
-            {
-              name: "consultar_faturamento",
-              description: "Obtém dados de faturamento/vendas de uma empresa na API. Use apenas se a empresa estiver liberada pro usuário.",
-              parameters: {
-                type: "OBJECT",
-                properties: {
-                  empresaId: {
-                    type: "STRING",
-                    description: "O ID exato da empresa conforme listado na sua instrução de sistema."
-                  },
-                  periodo: {
-                    type: "STRING",
-                    description: "Obrigatório. O ID do período deve ser EXATAMENTE um destes: 'hoje', 'ontem', 'semana', 'semanaanterior', 'mes', 'mesanterior', 'ano', 'anoanterior' ou 'intervalo'. Interprete a frase do usuário (ex: 'semana passada' = 'semanaanterior') e retorne o ID. Para datas customizadas use 'intervalo'."
-                  },
-                  dataInicial: {
-                    type: "STRING",
-                    description: "Obrigatório APENAS se periodo for 'intervalo'. Data inicial do intervalo pedido em formato YYYY-MM-DD."
-                  },
-                  dataFinal: {
-                    type: "STRING",
-                    description: "Obrigatório APENAS se periodo for 'intervalo'. Data final do intervalo pedido em formato YYYY-MM-DD."
-                  }
-                },
-                required: ["empresaId"],
-              },
-            },
-          ],
-        };
-
-        const model = genAI.getGenerativeModel({
-          model: "gemini-2.5-flash", // modelo rápido
-          systemInstruction: systemInstruction,
-          tools: [faturamentoTool],
-        });
-
-        chatSessionRef.current = model.startChat({
-          history: [],
-          generationConfig: { temperature: 0.2 } // Baixa temperatura para ele ser rígido nas permissões
-        });
-      } catch (err) {
-        console.error("Erro ao iniciar IA", err);
-      }
-    };
-    initGemini();
-  }, [userData]);
-
-  const handleSend = async (e) => {
-    e.preventDefault();
-    if (!input.trim() || isTyping) return;
-
-    const userMsg = input.trim();
-    setInput('');
-    setMessages(prev => [...prev, { id: Date.now(), role: 'user', content: userMsg }]);
+    if (!forceMsg) setInput('');
+    setMessages((prev) => [
+      ...prev,
+      { id: Date.now(), role: 'user', content: userMsg },
+    ]);
     setIsTyping(true);
 
-    if (!geminiConfigured || !chatSessionRef.current) {
+    if (!backendConfigured) {
       setTimeout(() => {
-        setMessages(prev => [...prev, {
-          id: Date.now() + 1,
-          role: 'bot',
-          content: `Atenção: A chave da API do Gemini não foi encontrada no arquivo .env local! Eu não possuo inteligência no momento. Crie um arquivo '.env.local' e adicione 'VITE_GEMINI_API_KEY=suachave' para me ligar de verdade.`
-        }]);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            role: 'bot',
+            content:
+              "Atenção: o backend da Estrela não está configurado. Adicione 'VITE_CHAT_API_URL=http://localhost:3001' no seu .env para ativar o chat.",
+          },
+        ]);
         setIsTyping(false);
-      }, 1000);
+      }, 700);
       return;
     }
 
     try {
-      let result = await chatSessionRef.current.sendMessage(userMsg);
-      let call = result.response.functionCalls();
-
-      // Tool Calling handling
-      if (call && call.length > 0) {
-        const functionCall = call[0];
-
-        if (functionCall.name === "consultar_faturamento") {
-          const { empresaId, periodo, dataInicial, dataFinal } = functionCall.args;
-
-          // Renderiza uma msg temporária na tela (opcional) indicando processamento
-          setMessages(prev => [...prev, { id: 'sys-load', role: 'bot', sys: true, content: `⚙️ Consultando endpoint interno da fatura para a empresa...` }]);
-
-          try {
-            // Chamando a API real com verbo GET via Query params
-            const url = new URL('https://orion-r.constel.cloud/api/resultado/faturamentodata');
-            url.searchParams.append('empresaId', empresaId);
-            url.searchParams.append('pagina', '1');
-            url.searchParams.append('linhas', '210');
-            url.searchParams.append('agrupamento', 'dia');
-            url.searchParams.append('periodo', periodo || 'mes');
-            if (periodo === 'intervalo' && dataInicial && dataFinal) {
-              url.searchParams.append('inicio', dataInicial);
-              url.searchParams.append('conclusao', dataFinal);
-            }
-
-            const apiRes = await fetch(url.toString(), {
-              method: 'GET',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-              }
-            });
-
-            let dataFetch;
-            try { dataFetch = await apiRes.json(); } catch (e) { dataFetch = { erro: "Resposta da API não era um JSON válido" }; }
-
-            if (!apiRes.ok) {
-              dataFetch = { erro: "Falha na requisição. Còdigo: " + apiRes.status, detalhe: dataFetch };
-            }
-
-            // Remove a mensagem de carregamento do sistema e responde à IA com o retorno da api
-            setMessages(prev => prev.filter(m => m.id !== 'sys-load'));
-
-            result = await chatSessionRef.current.sendMessage([{
-              functionResponse: {
-                name: "consultar_faturamento",
-                response: { resultado: dataFetch }
-              }
-            }]);
-
-          } catch (err) {
-            setMessages(prev => prev.filter(m => m.id !== 'sys-load'));
-            result = await chatSessionRef.current.sendMessage([{
-              functionResponse: {
-                name: "consultar_faturamento",
-                response: { erro: "Falha de rede ou CORS ao conectar na Constel Cloud.", detalhe: String(err) }
-              }
-            }]);
+      const response = await fetch(`${API_URL}/chat/message`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          message: userMsg,
+          userData: {
+            ...userData,
+            empresaSelecionadaId: selectedEmpresaId,
           }
-        }
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(data?.message || 'Erro ao processar a mensagem.');
       }
 
-      const textResponse = result.response.text();
-      setMessages(prev => [...prev, { id: Date.now() + 1, role: 'bot', content: textResponse }]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'bot',
+          content: data?.reply || 'Não foi possível gerar uma resposta.',
+        },
+      ]);
     } catch (error) {
-      console.error("Erro da IA: ", error);
-      setMessages(prev => [...prev, {
-        id: Date.now() + 1,
-        role: 'bot',
-        content: `Ocorreu um erro ao processar a resposta na IA: ${error.message}`
-      }]);
-    }
+      console.error('Erro ao enviar mensagem:', error);
 
-    setIsTyping(false);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: 'bot',
+          content: `Ocorreu um erro ao processar sua mensagem: ${error.message}`,
+        },
+      ]);
+    } finally {
+      setIsTyping(false);
+    }
   };
 
   return (
@@ -202,31 +198,65 @@ Lembre-se também que você responde em Pt-Br, de maneira educada e sempre que p
         <div className="chat-header-brand">
           <Star size={28} fill="currentColor" /> Estrela IA
         </div>
-        {!geminiConfigured && (
-          <div style={{ color: 'var(--primary-color)', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <AlertTriangle size={16} /> Faltando VITE_GEMINI_API_KEY no .env
+
+        {!backendConfigured && (
+          <div
+            style={{
+              color: 'var(--primary-color)',
+              fontSize: '0.8rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <AlertTriangle size={16} /> Faltando VITE_CHAT_API_URL no .env
           </div>
         )}
-        <div className="user-info">
-          {userData?.admin && <span className="user-badge">Admin</span>}
-          <span style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-            {userData?.nome || userData?.username || 'Usuário'}
-          </span>
-          <button className="btn-logout" onClick={onLogout} title="Sair">
-            <LogOut size={18} />
+
+        <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginLeft: 'auto' }}>
+          {userData?.empresas?.length > 0 && (
+            <select
+              value={selectedEmpresaId}
+              onChange={(e) => setSelectedEmpresaId(e.target.value)}
+              className="chat-input"
+              style={{ padding: '0.4rem 0.8rem', width: 'auto', backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border-color)', height: 'auto', flex: 'none' }}
+              title="Selecione a empresa padrão para o contexto atual"
+            >
+              {userData.empresas.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.nome}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button onClick={clearHistory} className="btn-logout" title="Limpar Histórico" style={{ backgroundColor: 'transparent', color: 'var(--text-secondary)' }}>
+            <Trash2 size={18} />
           </button>
+
+          <div className="user-info">
+            {userData?.admin && <span className="user-badge">Admin</span>}
+            <span
+              style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}
+            >
+              {userData?.nome || userData?.username || 'Usuário'}
+            </span>
+            <button className="btn-logout" onClick={onLogout} title="Sair">
+              <LogOut size={18} />
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="chat-container">
-        {messages.map(msg => (
+        {messages.map((msg) => (
           <div key={msg.id} className={`message-wrapper ${msg.role}`}>
-            <div className={`message ${msg.role}`} style={{ opacity: msg.sys ? 0.7 : 1 }}>
+            <div className={`message ${msg.role}`}>
               <div className="avatar">
                 {msg.role === 'user' ? <User size={20} /> : <Star size={20} />}
               </div>
-              <div className="message-content" style={{ fontStyle: msg.sys ? 'italic' : 'normal' }}>
-                {msg.content}
+              <div className="message-content">
+                <MessageRenderer content={msg.content} />
               </div>
             </div>
           </div>
@@ -246,10 +276,35 @@ Lembre-se também que você responde em Pt-Br, de maneira educada e sempre que p
             </div>
           </div>
         )}
+
         <div ref={messagesEndRef} />
       </main>
 
       <div className="chat-input-container">
+        <div className="quick-actions" style={{ maxWidth: '800px', margin: '0 auto 0.5rem auto', display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.5rem', scrollbarWidth: 'none' }}>
+          {QUICK_ACTIONS.map(action => (
+            <button 
+              key={action}
+              onClick={() => handleSend(null, action)}
+              disabled={isTyping}
+              style={{ 
+                padding: '0.4rem 0.8rem', 
+                borderRadius: '16px', 
+                border: '1px solid var(--border-color)', 
+                backgroundColor: 'var(--bg-secondary)', 
+                color: 'var(--text-secondary)', 
+                fontSize: '0.85rem', 
+                cursor: 'pointer', 
+                whiteSpace: 'nowrap',
+                transition: 'background-color 0.2s',
+                opacity: isTyping ? 0.5 : 1
+              }}
+            >
+              {action}
+            </button>
+          ))}
+        </div>
+
         <form className="chat-input-wrapper" onSubmit={handleSend}>
           <input
             type="text"
@@ -258,10 +313,27 @@ Lembre-se também que você responde em Pt-Br, de maneira educada e sempre que p
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ex: Qual o faturamento da Durango hoje?"
             disabled={isTyping}
+            style={{ paddingRight: '6.5rem' }}
           />
-          <button type="submit" className="btn-send" disabled={!input.trim() || isTyping}>
-            <Send size={18} />
-          </button>
+          <div className="input-action-buttons" style={{ position: 'absolute', right: '0.5rem', display: 'flex', gap: '0.5rem' }}>
+            <button
+              type="button"
+              className={`btn-send ${isListening ? 'listening' : ''}`}
+              onClick={toggleMic}
+              style={{ position: 'static', backgroundColor: isListening ? '#ef4444' : 'var(--bg-secondary)', color: 'white', border: '1px solid var(--border-color)' }}
+              title="Digitação por Voz"
+            >
+              {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+            </button>
+            <button
+              type="submit"
+              className="btn-send"
+              disabled={!input.trim() || isTyping}
+              style={{ position: 'static' }}
+            >
+              <Send size={18} />
+            </button>
+          </div>
         </form>
       </div>
     </div>

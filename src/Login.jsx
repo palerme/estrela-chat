@@ -32,6 +32,7 @@ export default function Login({ onLogin }) {
           admin: isAdmin
         }),
       });
+      console.log(response);
 
       // Simulation wrapper in case the API is down / cors issue to allow testing the prototype
       let data;

@@ -1,12 +1,14 @@
 import { useState, useRef, useEffect } from 'react';
-import { Star, Send, User, LogOut, AlertTriangle, Mic, MicOff, Trash2 } from 'lucide-react';
+import { Star, Send, User, LogOut, AlertTriangle, Mic, MicOff, Trash2, BarChart3, MessageSquare } from 'lucide-react';
 import MessageRenderer from './MessageRenderer';
+import Dashboard from './Dashboard';
 import './Chat.css';
 
 const API_URL = import.meta.env.VITE_CHAT_API_URL;
 
 export default function Chat({ onLogout, token, userData }) {
   const [selectedEmpresaId, setSelectedEmpresaId] = useState(userData?.empresas?.[0]?.id || '');
+  const [activeTab, setActiveTab] = useState('dashboard');
 
   const [messages, setMessages] = useState(() => {
     const saved = localStorage.getItem('estrela_chat_history');
@@ -33,7 +35,8 @@ export default function Chat({ onLogout, token, userData }) {
   const QUICK_ACTIONS = [
     "Qual o faturamento de hoje?",
     "Qual o produto mais vendido neste mês?",
-    "Quantos itens temos cadastrados?"
+    "Quanto recebemos em PIX?",
+    "Qual o resultado líquido por categoria?",
   ];
 
   const backendConfigured = !!API_URL;
@@ -51,7 +54,6 @@ export default function Chat({ onLogout, token, userData }) {
       recognition.lang = 'pt-BR';
 
       recognition.onresult = (event) => {
-        console.log('Result callback trigged: ', event.results);
         let finalTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; ++i) {
           if (event.results[i].isFinal) {
@@ -64,7 +66,6 @@ export default function Chat({ onLogout, token, userData }) {
       };
 
       recognition.onspeechend = () => {
-        console.log('Fala concluída. Parando o listener...');
         recognition.stop();
       };
 
@@ -122,6 +123,9 @@ export default function Chat({ onLogout, token, userData }) {
 
     const userMsg = forceMsg || input.trim();
     if (!userMsg || isTyping) return;
+
+    // Switch to chat tab when sending a message
+    if (activeTab !== 'chat') setActiveTab('chat');
 
     if (!forceMsg) setInput('');
     setMessages((prev) => [
@@ -192,11 +196,49 @@ export default function Chat({ onLogout, token, userData }) {
     }
   };
 
+  // Enrich userData with selected empresa for the Dashboard
+  const enrichedUserData = {
+    ...userData,
+    empresaSelecionadaId: selectedEmpresaId,
+  };
+
   return (
     <div className="chat-layout">
       <header className="chat-header">
         <div className="chat-header-brand">
           <Star size={28} fill="currentColor" /> Estrela IA
+        </div>
+
+        {/* Tabs */}
+        <div className="header-tabs" style={{ display: 'flex', gap: '0.25rem', marginLeft: '1.5rem', background: 'var(--bg-tertiary)', borderRadius: '0.5rem', padding: '0.25rem' }}>
+          <button
+            onClick={() => setActiveTab('dashboard')}
+            style={{
+              display: 'flex', alignItems: 'center', gap: '0.4rem',
+              padding: '0.4rem 0.9rem', borderRadius: '0.4rem', border: 'none',
+              background: activeTab === 'dashboard' ? 'var(--primary-color)' : 'transparent',
+              color: activeTab === 'dashboard' ? '#18181b' : 'var(--text-secondary)',
+              fontWeight: activeTab === 'dashboard' ? 600 : 400,
+              cursor: 'pointer', fontSize: '0.85rem', fontFamily: 'inherit',
+              transition: 'all 0.2s',
+            }}
+          >
+            <BarChart3 size={16} /> Dashboard
+          </button>
+          <button
+            onClick={() => setActiveTab('chat')}
+            style={{
+              display: 'flex', alignItems: 'center', gap: '0.4rem',
+              padding: '0.4rem 0.9rem', borderRadius: '0.4rem', border: 'none',
+              background: activeTab === 'chat' ? 'var(--primary-color)' : 'transparent',
+              color: activeTab === 'chat' ? '#18181b' : 'var(--text-secondary)',
+              fontWeight: activeTab === 'chat' ? 600 : 400,
+              cursor: 'pointer', fontSize: '0.85rem', fontFamily: 'inherit',
+              transition: 'all 0.2s',
+            }}
+          >
+            <MessageSquare size={16} /> Chat
+          </button>
         </div>
 
         {!backendConfigured && (
@@ -248,53 +290,64 @@ export default function Chat({ onLogout, token, userData }) {
         </div>
       </header>
 
-      <main className="chat-container">
-        {messages.map((msg) => (
-          <div key={msg.id} className={`message-wrapper ${msg.role}`}>
-            <div className={`message ${msg.role}`}>
-              <div className="avatar">
-                {msg.role === 'user' ? <User size={20} /> : <Star size={20} />}
-              </div>
-              <div className="message-content">
-                <MessageRenderer content={msg.content} />
-              </div>
-            </div>
-          </div>
-        ))}
+      {/* Dashboard Tab */}
+      {activeTab === 'dashboard' && (
+        <Dashboard token={token} userData={enrichedUserData} />
+      )}
 
-        {isTyping && (
-          <div className="message-wrapper bot">
-            <div className="message bot">
-              <div className="avatar">
-                <Star size={20} />
+      {/* Chat Tab */}
+      {activeTab === 'chat' && (
+        <>
+          <main className="chat-container">
+            {messages.map((msg) => (
+              <div key={msg.id} className={`message-wrapper ${msg.role}`}>
+                <div className={`message ${msg.role}`}>
+                  <div className="avatar">
+                    {msg.role === 'user' ? <User size={20} /> : <Star size={20} />}
+                  </div>
+                  <div className="message-content">
+                    <MessageRenderer content={msg.content} />
+                  </div>
+                </div>
               </div>
-              <div className="message-content typing-indicator">
-                <span className="typing-dot"></span>
-                <span className="typing-dot"></span>
-                <span className="typing-dot"></span>
+            ))}
+
+            {isTyping && (
+              <div className="message-wrapper bot">
+                <div className="message bot">
+                  <div className="avatar">
+                    <Star size={20} />
+                  </div>
+                  <div className="message-content typing-indicator">
+                    <span className="typing-dot"></span>
+                    <span className="typing-dot"></span>
+                    <span className="typing-dot"></span>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
-        )}
+            )}
 
-        <div ref={messagesEndRef} />
-      </main>
+            <div ref={messagesEndRef} />
+          </main>
+        </>
+      )}
 
+      {/* Input bar — always visible */}
       <div className="chat-input-container">
         <div className="quick-actions" style={{ maxWidth: '800px', margin: '0 auto 0.5rem auto', display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.5rem', scrollbarWidth: 'none' }}>
           {QUICK_ACTIONS.map(action => (
-            <button 
+            <button
               key={action}
               onClick={() => handleSend(null, action)}
               disabled={isTyping}
-              style={{ 
-                padding: '0.4rem 0.8rem', 
-                borderRadius: '16px', 
-                border: '1px solid var(--border-color)', 
-                backgroundColor: 'var(--bg-secondary)', 
-                color: 'var(--text-secondary)', 
-                fontSize: '0.85rem', 
-                cursor: 'pointer', 
+              style={{
+                padding: '0.4rem 0.8rem',
+                borderRadius: '16px',
+                border: '1px solid var(--border-color)',
+                backgroundColor: 'var(--bg-secondary)',
+                color: 'var(--text-secondary)',
+                fontSize: '0.85rem',
+                cursor: 'pointer',
                 whiteSpace: 'nowrap',
                 transition: 'background-color 0.2s',
                 opacity: isTyping ? 0.5 : 1
